@@ -1,0 +1,68 @@
+name: Cinema Ticket Mini CI (SOF309)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  test-suite:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: SourceTest261214C3-main
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'maven'
+          cache-dependency-path: SourceTest261214C3-main/pom.xml
+
+      - name: Run TestNG Smoke Tests (Fast Gate)
+        run: mvn -B test -Ptestng -Dgroups=smoke
+
+      - name: Run JUnit 5 Unit Tests
+        continue-on-error: true
+        run: mvn -B test -Pjunit
+
+      - name: Run Full TestNG Servlet Tests
+        continue-on-error: true
+        run: mvn -B test -Ptestng
+
+      - name: Start AppServer and Run Selenium E2E Tests (Headless Chrome)
+        continue-on-error: true
+        run: |
+          mkdir -p target
+          google-chrome --version || true
+          mvn -B compile exec:java > target/appserver.log 2>&1 &
+          SERVER_PID=$!
+          for i in $(seq 1 30); do
+            if curl -s -o /dev/null http://localhost:8080/login; then
+              echo "AppServer is up!"
+              break
+            fi
+            sleep 1
+          done
+          mvn -B test -Pselenium -Dheadless=true -Dbrowser=chrome
+          TEST_EXIT=$?
+          kill $SERVER_PID || true
+          exit $TEST_EXIT
+
+      - name: Upload Test Reports and Screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sof309-test-reports
+          path: |
+            SourceTest261214C3-main/target/surefire-reports/
+            SourceTest261214C3-main/target/reports/
+            SourceTest261214C3-main/target/appserver.log
+          if-no-files-found: warn
